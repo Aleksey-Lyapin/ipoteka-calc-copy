@@ -761,22 +761,38 @@
         var cp = sub > 0 && own == null && p.disc == null ? (RULES.subsidyDiscountCap || {})[inp.project] : null;
         var cpd = cp != null && pd > cp + 1e-12;
         if (cpd) pd = cp;
-        var raw = Math.min(round0(base * (1 - (noDisc ? 0 : pd)) + (dev ? 0 : sub0) + inp.finish), BT);
+        var raw = Math.min(round0(base * (1 - (noDisc ? 0 : pd)) + (dev ? 0 : sub0) + inp.finish), BT), subF = dev ? 0 : sub0;
+        // opt.consistentSubsidy (копия, 25.12.2026): субсидия — от кредита по итоговой цене, а не по базовой. Цена и субсидия
+        // зависят друг от друга, поэтому пересчитываем, пока цена не перестанет меняться (сходится за несколько шагов).
+        // Итог: итоговая скидка = скидка − субсидия (в % от базовой цены), где субсидия — та же, что в строках «Субсидия банку»
+        if (opt.consistentSubsidy && !dev && !noDisc && sub > 0) {
+          for (var it = 0; it < 60; it++) {
+            var pvP = Math.min(Math.max(pvIn, roundup0(raw * mpv), raw - lim), raw);
+            subF = subBase(raw - pvP) * sub;
+            var nr = Math.min(round0(base * (1 - pd) + subF + inp.finish), BT);
+            if (nr === raw) break;
+            raw = nr;
+          }
+        }
         // opt.subsidyDiscount: итоговая скидка (за вычетом субсидии) — не больше скидки из поля: цена не ниже базовой × (1 − поле)
         var fc = false;
         if (sd != null && own == null && p.disc == null) {
           var floor = Math.min(round0(base * (1 - inp.disc)) + inp.finish, BT);
-          if (floor > raw) { raw = floor; fc = true; }
+          if (floor > raw) {
+            raw = floor; fc = true;
+            if (opt.consistentSubsidy) subF = subBase(raw - Math.min(Math.max(pvIn, roundup0(raw * mpv), raw - lim), raw)) * sub;
+          }
         }
-        return { pdisc: pd, capped: cpd, dev: dev, own: own, fc: fc, price0: round6(1 - raw / BT) < D.threshold ? BT : raw };
+        return { pdisc: pd, capped: cpd, dev: dev, own: own, fc: fc, subp: base > 0 ? subF / base : 0, price0: round6(1 - raw / BT) < D.threshold ? BT : raw };
       };
       var V = priceBy(pRule ? pRule.disc[inp.project] : null, !!(pRule && pRule.subByDev));
       // правило с subByDev (22.12.2026): если по обычному расчёту (скидка из поля, субсидия в цене) программа применяется
       // и цена ниже — считаем по обычному расчёту; иначе — своя скидка правила, субсидию платит застройщик
       if (V.dev) {
         var V0 = priceBy(null, false);
-        if (subp <= V0.pdisc + D.tolerance + 1e-12 && V0.price0 < V.price0) V = V0;
+        if ((opt.consistentSubsidy ? V0.subp : subp) <= V0.pdisc + D.tolerance + 1e-12 && V0.price0 < V.price0) V = V0;
       }
+      if (opt.consistentSubsidy && !V.dev && !noDisc) subp = V.subp;
       var pdOwn = V.own, subByDev = V.dev, pdisc = V.pdisc, capped = V.capped, price0 = V.price0;
       var cap = (RULES.subsidyDiscountCap || {})[inp.project], discIn = noDisc ? 0 : pdisc;
       var disc = BT > 0 ? 1 - price0 / BT : 0; // скидка без купона
@@ -1078,7 +1094,7 @@
       return p.type === TRANCHE && p.disc != null ? Object.assign({}, p, { disc: Math.min(p15(p.disc + x), 1) }) : p;
     }) });
   }
-  function compute(D, inp) { return core.compute(withXdisc(D, inp.xdisc), inp, { pvSaving: CONFIG.pvSaving, programDiscounts: splitDiscounts(), subsidyDiscount: CONFIG.subsidyDiscount }); }
+  function compute(D, inp) { return core.compute(withXdisc(D, inp.xdisc), inp, { pvSaving: CONFIG.pvSaving, programDiscounts: splitDiscounts(), subsidyDiscount: CONFIG.subsidyDiscount, consistentSubsidy: true }); }
   /* ================== ФОРМАТИРОВАНИЕ ================== */
   var nf0 = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
   var nfp = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
