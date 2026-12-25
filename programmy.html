@@ -569,14 +569,17 @@
             if (opt.consistentSubsidy) subF = subBase(raw - Math.min(Math.max(pvIn, roundup0(raw * mpv), raw - lim), raw)) * sub;
           }
         }
-        return { pdisc: pd, capped: cpd, dev: dev, own: own, fc: fc, subp: base > 0 ? subF / base : 0, price0: round6(1 - raw / BT) < D.threshold ? BT : raw };
+        // okLim — с чем сравнивается субсидия для статуса «Применяется»: при opt.subsidyDiscount — со скидкой из поля
+        // (субсидия больше скидки в поле — программа не применяется, 25.12.2026), иначе — со скидкой расчёта
+        var okLim = sd != null && own == null && p.disc == null ? inp.disc : pd;
+        return { pdisc: pd, okLim: okLim, capped: cpd, dev: dev, own: own, fc: fc, subp: base > 0 ? subF / base : 0, price0: round6(1 - raw / BT) < D.threshold ? BT : raw };
       };
       var V = priceBy(pRule ? pRule.disc[inp.project] : null, !!(pRule && pRule.subByDev));
       // правило с subByDev (22.12.2026): если по обычному расчёту (скидка из поля, субсидия в цене) программа применяется
       // и цена ниже — считаем по обычному расчёту; иначе — своя скидка правила, субсидию платит застройщик
       if (V.dev) {
         var V0 = priceBy(null, false);
-        if ((opt.consistentSubsidy ? V0.subp : subp) <= V0.pdisc + D.tolerance + 1e-12 && V0.price0 < V.price0) V = V0;
+        if ((opt.consistentSubsidy ? V0.subp : subp) <= V0.okLim + D.tolerance + 1e-12 && V0.price0 < V.price0) V = V0;
       }
       if (opt.consistentSubsidy && !V.dev && !noDisc) subp = V.subp;
       var pdOwn = V.own, subByDev = V.dev, pdisc = V.pdisc, capped = V.capped, price0 = V.price0;
@@ -608,7 +611,7 @@
         : sub === 0 || subByDev ? OK
         // Без скидки (Бестселлер): показываем, только если субсидия в ₽ (кредит × M) не больше скидки в ₽ (база × скидка)
         : noDisc ? (subr <= base * pdisc + 0.5 ? OK : 'Не применяется')
-        : subp <= pdisc + D.tolerance + 1e-12 ? OK : 'Не применяется';
+        : subp <= V.okLim + D.tolerance + 1e-12 ? OK : 'Не применяется';
       var X = term * 12;
       var gm = Math.min(gn, X);
       // Комбо: семейная часть — до лимита K по семейной ставке, остаток — по базовой; срок у частей общий
@@ -936,6 +939,13 @@
       var BT = INP.base + INP.finish, K = p.combo ? p.famLim : 0;
       var need = Math.max(core.roundup0(BT - K - (r.pdisc + D.tolerance) * INP.base / p.sub), 0);
       for (var i = 0; i < 5 && r.status === 'Не применяется'; i++) r = at(need + i); // запас на округление
+      // Копия (25.12.2026): при согласованной субсидии и сравнении со скидкой из поля формула может не попасть —
+      // ищем наименьший ПВ, при котором программа применяется, делением пополам (чем больше ПВ, тем меньше субсидия)
+      if (r.status === 'Не применяется') {
+        var lo = 0, hi = BT;
+        while (hi - lo > 1) { var mid = Math.floor((lo + hi) / 2); if (at(mid).status === 'Не применяется') lo = mid; else hi = mid; }
+        r = at(hi);
+      }
     }
     return r;
   }
