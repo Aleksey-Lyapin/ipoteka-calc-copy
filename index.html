@@ -998,6 +998,8 @@
     ].map(function (x) {
       return { name: x[0], exact: true, r1: x[1], subByDev: true, disc: { 'ДМД 1 оч.': 0.10, 'ДМД 2 оч.': 0.10, 'ДНК 1 оч.': 0.10, 'ДНК 2 оч.': 0.10, 'Алиса 1 оч.': 0.10 } };
     }),
+    // Копия (28.12.2026): типы ипотеки, которые не показываем ни в одном проекте (программы этого типа из листа не загружаются)
+    hideTypes: ['IT ипотека'],
     pvSavingSplit: { name: 'Ипотека для всех на срок строительства (Совком)', r1: 0.044, projects: ['ДМД 2 оч.', 'Алиса 1 оч.', 'ДНК 2 оч.'],
       save: 'Ипотека для всех на срок строительства с накоплением на ПВ (Совком)', no: 'Ипотека для всех на срок строительства без накопления на ПВ (Совком)' },
     // Значения по умолчанию
@@ -1063,8 +1065,11 @@
     return out.concat(CONFIG.extraProgramDiscounts || []);
   }
   function normalize(raw) {
-    var programs = core.parsePrograms(raw.programs).concat(core.parseCombo(raw.combo), core.parseTranche(raw.tranche2 || [], { n: 2, dateCol: true }));
-    return core.finishData(splitPvSaving(programs), raw);
+    var hide = CONFIG.hideTypes || [], shown = function (t) { return hide.indexOf(String(t).trim()) < 0; };
+    var programs = core.parsePrograms(raw.programs).concat(core.parseCombo(raw.combo), core.parseTranche(raw.tranche2 || [], { n: 2, dateCol: true }))
+      .filter(function (p) { return shown(p.type); });
+    var types = (raw.types && raw.types.length ? raw.types : ['Семейная ипотека', 'IT ипотека', 'Ипотека для всех']).filter(shown);
+    return core.finishData(splitPvSaving(programs), Object.assign({}, raw, { types: types }));
   }
   function gviz(sheet, range, signal) {
     var url = 'https://docs.google.com/spreadsheets/d/' + CONFIG.sheetId + '/gviz/tq?tqx=out:json&headers=0&sheet=' +
