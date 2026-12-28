@@ -285,7 +285,19 @@
     liveData: true,
     projects: [{ name: 'ДМД 2 оч.' }, { name: 'Алиса 1 оч.' }, { name: 'ДНК 2 оч.' }],
     // Проекты, где под 50/50 и 20/20 показывается матрица скидок (28.12.2026)
-    matrixProjects: ['ДМД 2 оч.', 'Алиса 1 оч.'],
+    matrixProjects: ['ДМД 2 оч.', 'Алиса 1 оч.', 'ДНК 2 оч.'],
+    // ДНК 2 оч. (28.12.2026): свои матрицы 50/50 и 20/20 — лист «Матрица рассрочки» таблицы 1KXq… (блоки под заголовком «ДНК2»:
+    // 50/50 — G15:K21, 20/20 — F38:I42), подтягиваются при открытии; ниже — запасная копия. Условия (даты 5% и остатка 20/20) — общие
+    projectMatrixSheet: { sheetId: '1KXq3S3XyXqH9ZkWdH1_IBRwZjJFlT-fzxyugr0hCr8o', gid: 1768938302, labels: { 'ДНК2': 'ДНК 2 оч.' } },
+    projectMatrices: {
+      'ДНК 2 оч.': {
+        m: { finals: ['2027-06-30', '2027-12-31', '2028-06-30', '2029-01-31'],
+          rows: [[0.5, [0.14, 0.13, 0.12, 0.11]], [0.6, [0.15, 0.14, 0.13, 0.12]], [0.7, [0.16, 0.15, 0.14, 0.13]], [0.8, [0.17, 0.16, 0.15, 0.14]], [0.9, [0.18, 0.17, 0.16, 0.15]]] },
+        t: { monthlies: [20000, 40000, 80000], rows: [[0.2, [0.04, 0.05, 0.06]], [0.3, [0.06, 0.07, 0.08]], [0.4, [0.08, 0.09, 0.10]]] }
+      }
+    },
+    // Скидка «Для будущих родителей» по проектам (остальные — terms.parents.disc)
+    parentsDisc: { 'ДНК 2 оч.': 0.07 },
     // Условия рассрочек (лист gid 107, «Свои деньги» и «Мало денег на старте», «Рассрочка «Ждём ребёнка»»)
     terms: {
       // Без ПВ: 10% до 30.06.2027, 50 тыс. ₽ в месяц, промежуточный 5% — январь 2028, остаток до 30.06.2028, без скидки
@@ -368,6 +380,37 @@
     if (!M.t.monthlies.length || M.t.monthlies.some(function (v) { return !v; }) || !ok(M.t, M.t.monthlies.length)) return null;
     return M;
   }
+  // Матрицы проектов из листа «Матрица рассрочки»: блок «МАТРИЦА СКИДОК», над ним — подпись проекта (ДНК2), справа — шапка,
+  // ниже — строки «ПВ NN%». Шапка с ₽ — 20/20 (ежемесячный платёж), иначе — 50/50 (месяц финального платежа)
+  function parseProjectMatrices(rows, labels) {
+    var out = {};
+    for (var i = 1; i < rows.length; i++) for (var c = 0; c < rows[i].length; c++) {
+      if (!/^\s*матрица скидок/i.test(rows[i][c] || '')) continue;
+      var proj = labels[String((rows[i - 1] || [])[c] || '').trim()];
+      if (!proj) continue;
+      var head = rows[i + 1] || [], cols = [];
+      for (var j = c + 1; j < head.length && String(head[j]).trim(); j++) cols.push(String(head[j]).trim());
+      var list = [];
+      for (var k = i + 2; k < rows.length && /^\s*ПВ\s*\d+\s*%/i.test((rows[k] || [])[c] || ''); k++) {
+        var r = rows[k];
+        list.push({ pv: pnum(r[c]), d: cols.map(function (x, n) { return pnum(r[c + 1 + n]); }) });
+      }
+      var ok = list.length && cols.length && list.every(function (x) { return x.pv != null && x.d.every(function (v) { return v != null; }); });
+      if (!ok) continue;
+      var o = out[proj] = out[proj] || {};
+      if (cols.some(function (x) { return /₽/.test(x); })) o.t = { monthlies: cols.map(function (x) { return parseMoney(x); }), rows: list };
+      else o.m = { finals: cols.map(monthEnd), rows: list };
+    }
+    Object.keys(out).forEach(function (k) {
+      var o = out[k];
+      if (!o.m || !o.t || o.m.finals.some(function (d) { return !d; }) || o.t.monthlies.some(function (v) { return !v; })) delete out[k];
+    });
+    return out;
+  }
+  function fromConfig(x) {
+    return { m: { finals: x.m.finals.map(function (s) { return iso(s); }), rows: x.m.rows.map(function (r) { return { pv: r[0], d: r[1] }; }) },
+      t: { monthlies: x.t.monthlies, rows: x.t.rows.map(function (r) { return { pv: r[0], d: r[1] }; }) } };
+  }
   function discAt(rows, pv, j) {
     for (var i = 0; i < rows.length; i++) if (Math.abs(rows[i].pv - pv) < 1e-9) return rows[i].d[j];
     return null;
@@ -434,9 +477,10 @@
     };
 
     // Для будущих родителей: 20% сразу, остаток — через 9 месяцев (EDATE) с переходом в семейную или комбо-ипотеку
-    var d = S.parents, tD = total(d.disc), fD = round0(tD * d.p1), lastD = edate(T, d.months);
+    var d = S.parents, dD = (CONFIG.parentsDisc || {})[inp.project] != null ? CONFIG.parentsDisc[inp.project] : d.disc;
+    var tD = total(dD), fD = round0(tD * d.p1), lastD = edate(T, d.months);
     out.parents = {
-      title: 'Для будущих родителей', disc: d.disc, total: tD, term: null, termText: 'до ' + d.months + ' мес.',
+      title: 'Для будущих родителей', disc: dD, total: tD, term: null, termText: 'до ' + d.months + ' мес.',
       desc: pct(d.p1) + ' сразу, остаток в течение ' + d.months + ' месяцев с переходом в семейную или комбо-ипотеку',
       rows: [
         [dfmt(T), 'Первый платёж', pct(d.p1) + ' стоимости', fD],
@@ -492,7 +536,11 @@
     return url + '?project=' + encodeURIComponent(project) + (flat ? '&flat=' + encodeURIComponent(flat) : '') +
       (base ? '&price=' + base : '') + (finish ? '&finish=' + finish : '');
   }
-  var M = null; // матрицы скидок (одинаковые для всех проектов)
+  var M = null; // матрицы скидок (общие: лист gid 102)
+  var MP = {};   // свои матрицы проектов (ДНК 2 оч.), важнее общих
+  Object.keys(CONFIG.projectMatrices || {}).forEach(function (k) { MP[k] = fromConfig(CONFIG.projectMatrices[k]); });
+  function curM() { return MP[state.project] || M; }
+  var SEL = {}; // выбор ПВ/срока/платежа запоминается по проекту (у проектов разные матрицы)
   // проект из ипотечного калькулятора; нет такого в рассрочке (ДМД 1 оч., ДНК 1 оч.) — проект по умолчанию
   var qProject = QS.project && CONFIG.projects.some(function (p) { return p.name === QS.project; }) ? QS.project : null;
   // Выбор в 50/50 и 20/20 общий для всех проектов: ПВ (доля), индекс срока / ежемесячного платежа в матрице
@@ -526,7 +574,7 @@
      Выбранная клетка выделена; на экране клик по клетке выбирает ПВ и срок / платёж. Над таблицей — подсказка: следующий ПВ в том же столбце */
   function matrixTable(key, forPdf) {
     if ((CONFIG.matrixProjects || []).indexOf(state.project) < 0) return '';
-    var is50 = key === 'm5050', X = is50 ? M.m : M.t, ci = is50 ? state.fin5050 : state.mon, pv = is50 ? state.pv5050 : state.pv2020;
+    var is50 = key === 'm5050', X = is50 ? curM().m : curM().t, ci = is50 ? state.fin5050 : state.mon, pv = is50 ? state.pv5050 : state.pv2020;
     var heads = is50 ? X.finals.map(dfmt) : X.monthlies.map(function (v) { return 'от ' + rub(v); });
     var inp = readInputs(), hint = '', ri = -1;
     X.rows.forEach(function (r, i) { if (same(r.pv, pv)) ri = i; });
@@ -553,24 +601,24 @@
         discLabel(c.disc, readInputs().extra) + '</span></div>' +
       '<p class="rc-desc">' + esc(c.desc) + '</p>';
     if (c.pick === 'm5050') {
-      var fins = M.m.finals;
+      var fins = curM().m.finals;
       if (forPdf) html += '<p class="rc-desc"><b>Первый платёж: ' + pct(state.pv5050) + ', остаток до ' + dfmt(fins[state.fin5050]) + '</b></p>';
       else html +=
-        pills('Первый платёж', 'data-pv5050', M.m.rows.map(function (r) {
+        pills('Первый платёж', 'data-pv5050', curM().m.rows.map(function (r) {
           return [r.pv, pct(r.pv) + ' · скидка ' + pct(r.d[state.fin5050]), same(r.pv, state.pv5050)];
         })) +
         pills('Остаток до', 'data-fin5050', fins.map(function (d, j) {
-          return [j, dfmt(d) + ' · скидка ' + pct(discAt(M.m.rows, state.pv5050, j)), j === state.fin5050];
+          return [j, dfmt(d) + ' · скидка ' + pct(discAt(curM().m.rows, state.pv5050, j)), j === state.fin5050];
         }));
     } else if (c.pick === 't2020') {
-      var mons = M.t.monthlies;
+      var mons = curM().t.monthlies;
       if (forPdf) html += '<p class="rc-desc"><b>Первый платёж: ' + pct(state.pv2020) + ', ежемесячно ' + rub(mons[state.mon]) + '</b></p>';
       else html +=
-        pills('Первый платёж', 'data-pv2020', M.t.rows.map(function (r) {
+        pills('Первый платёж', 'data-pv2020', curM().t.rows.map(function (r) {
           return [r.pv, pct(r.pv) + ' · скидка ' + pct(r.d[state.mon]), same(r.pv, state.pv2020)];
         })) +
         pills('Ежемесячный платёж', 'data-mon', mons.map(function (v, k) {
-          return [k, 'от ' + rub(v) + ' · скидка ' + pct(discAt(M.t.rows, state.pv2020, k)), k === state.mon];
+          return [k, 'от ' + rub(v) + ' · скидка ' + pct(discAt(curM().t.rows, state.pv2020, k)), k === state.mon];
         }));
     }
     var discRub = readInputs().base + readInputs().finish - c.total;
@@ -589,7 +637,7 @@
 
   function readInputs() {
     return { base: parseMoney(el.price.value) || 0, finish: parseMoney(el.finish.value) || 0, extra: parseDisc(el.extra.value),
-      pv5050: state.pv5050, fin5050: state.fin5050, pv2020: state.pv2020, mon: state.mon };
+      pv5050: state.pv5050, fin5050: state.fin5050, pv2020: state.pv2020, mon: state.mon, project: state.project };
   }
 
   // «Ипотечный калькулятор»: переносим проект, номер квартиры, стоимость и отделку
@@ -603,7 +651,7 @@
     var inp = readInputs();
     if (!M) { el.grid.innerHTML = '<div class="rc-card rc-empty">Нет данных о скидках.</div>'; return; }
     if (!inp.base) { el.grid.innerHTML = '<div class="rc-card rc-empty">Укажите стоимость квартиры.</div>'; return; }
-    var r = calcAll(M, inp);
+    var r = calcAll(curM(), inp);
     el.grid.innerHTML = card(state.kind, r[state.kind]);
     postHeight();
   }
@@ -616,18 +664,22 @@
   function useData(m, source) {
     if (!m) return;
     M = m;
-    // Выбор сохраняется, если он есть в новой матрице; иначе — по умолчанию: 50/50 — меньший ПВ и самый поздний срок, 20/20 — меньшие ПВ и платёж
-    var hasPv = function (rows, v) { return v != null && rows.some(function (r) { return same(r.pv, v); }); };
-    if (!hasPv(M.m.rows, state.pv5050)) state.pv5050 = M.m.rows[0].pv;
-    if (state.fin5050 == null || state.fin5050 >= M.m.finals.length) state.fin5050 = M.m.finals.length - 1;
-    if (!hasPv(M.t.rows, state.pv2020)) state.pv2020 = M.t.rows[0].pv;
-    if (state.mon == null || state.mon >= M.t.monthlies.length) state.mon = 0;
+    fixSel();
     window.RassrochkaCalc.source = source;
     renderProjects();
     renderKinds();
     render();
   }
 
+  // Выбор сохраняется, если он есть в матрице проекта; иначе — по умолчанию: 50/50 — меньший ПВ и самый поздний срок, 20/20 — меньшие ПВ и платёж
+  function fixSel() {
+    var X = curM(); if (!X) return;
+    var hasPv = function (rows, v) { return v != null && rows.some(function (r) { return same(r.pv, v); }); };
+    if (!hasPv(X.m.rows, state.pv5050)) state.pv5050 = X.m.rows[0].pv;
+    if (state.fin5050 == null || state.fin5050 >= X.m.finals.length) state.fin5050 = X.m.finals.length - 1;
+    if (!hasPv(X.t.rows, state.pv2020)) state.pv2020 = X.t.rows[0].pv;
+    if (state.mon == null || state.mon >= X.t.monthlies.length) state.mon = 0;
+  }
   function moneyInput(input) {
     input.addEventListener('input', function () {
       var v = parseMoney(input.value);
@@ -690,7 +742,7 @@
   var PAGE_W = 794, PAGE_H = 1123; // A4 книжный при 96 dpi
 
   function buildReport(png) {
-    var inp = readInputs(), r = calcAll(M, inp), now = new Date();
+    var inp = readInputs(), r = calcAll(curM(), inp), now = new Date();
     var flat = el.flat.value.trim();
     var ds = now.toLocaleDateString('ru-RU') + ', ' + now.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
     var item = function (k, v) { return '<div>' + k + '<b>' + v + '</b></div>'; };
@@ -750,7 +802,7 @@
     });
   }
 
-  window.RassrochkaCalc = { parseMatrices: parseMatrices, parseCsv: parseCsv, calcAll: calcAll, data: function () { return M; }, state: state, createPdf: createPdf };
+  window.RassrochkaCalc = { parseMatrices: parseMatrices, parseCsv: parseCsv, calcAll: calcAll, data: function () { return curM(); }, parseProjectMatrices: parseProjectMatrices, state: state, createPdf: createPdf };
 
   [el.price, el.finish].forEach(moneyInput);
   el.extra.addEventListener('input', function () {
@@ -760,7 +812,14 @@
   });
   el.project.addEventListener('click', function (e) {
     var b = e.target.closest('button[data-p]'); if (!b) return;
-    state.project = b.getAttribute('data-p'); renderProjects(); render();
+    var np = b.getAttribute('data-p');
+    if (np !== state.project) {
+      SEL[state.project] = { pv5050: state.pv5050, fin5050: state.fin5050, pv2020: state.pv2020, mon: state.mon };
+      var sv = SEL[np] || { pv5050: null, fin5050: null, pv2020: null, mon: null };
+      state.project = np; state.pv5050 = sv.pv5050; state.fin5050 = sv.fin5050; state.pv2020 = sv.pv2020; state.mon = sv.mon;
+      fixSel();
+    }
+    renderProjects(); render();
   });
   $('rc-kind').addEventListener('change', function () { state.kind = this.value; render(); });
   renderKinds();
@@ -803,6 +862,17 @@
       var m = parseMatrices(parseCsv(t));
       if (m) useData(m, 'таблица, ' + new Date().toLocaleString('ru-RU'));
     }).catch(function () { clearTimeout(timer); });
+    // Свои матрицы проектов (ДНК 2 оч.) — лист «Матрица рассрочки»
+    var PS = CONFIG.projectMatrixSheet;
+    if (PS) fetch('https://docs.google.com/spreadsheets/d/' + PS.sheetId + '/export?format=csv&gid=' + PS.gid, { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text();
+    }).then(function (t) {
+      var got = parseProjectMatrices(parseCsv(t), PS.labels || {});
+      if (!Object.keys(got).length) return;
+      Object.keys(got).forEach(function (k) { MP[k] = got[k]; });
+      fixSel(); render();
+    }).catch(function () {});
   }
 })();
 </script>
