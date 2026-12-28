@@ -668,8 +668,7 @@
       if (noDisc && inp.disc > 0 && status === OK) note = 'Скидка на квартиру по этой программе не действует' + (note ? '. ' + note : '');
       else if (pdOwn != null && Math.abs(pdOwn - inp.disc) > 1e-9 && status === OK)
         note = (pdOwn ? 'Скидка на квартиру по этой программе — ' + pct1(pdOwn) : 'Скидка на квартиру по этой программе не действует') + (note ? '. ' + note : '');
-      if (sd != null && pdOwn == null && p.disc == null && status === OK)
-        note = 'Расчёт от скидки ' + pct1(pdisc) + ' за вычетом субсидии' + (V.fc ? ', итоговая скидка — не больше ' + pct1(inp.disc) : '') + (note ? '. ' + note : '');
+      // копия (28.12.2026): пометку «Расчёт от скидки 23% за вычетом субсидии…» не показываем (просьба пользователя)
       if (capped && status === OK) note = 'По программе с субсидией скидка на квартиру — не больше ' + pct1(cap) + (note ? '. ' + note : '');
       return {
         n: i + 1, name: fam ? p.name + ' — ' + inp.kids : p.name,
